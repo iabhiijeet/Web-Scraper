@@ -1,3 +1,15 @@
 .env
+.env.*
+!.env.example
 *.json
 !package.json
+!web/package.json
+!tsconfig.json
+!web/tsconfig.json
+node_modules/
+data/
+.chrome-profile/
+web/.next/
+web/out/
+*.tsbuildinfo
+*.log

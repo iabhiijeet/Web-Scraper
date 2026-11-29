@@ -1,19 +1,30 @@
 {
-  "name": "webscrapper",
-  "version": "1.0.0",
-  "description": "",
-  "main": "index.js",
+  "name": "influence-radar",
+  "version": "2.0.0",
+  "private": true,
+  "description": "Instagram influencer discovery with a queued scraper API and Next.js dashboard",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "dev": "concurrently -k -n api,web -c cyan,magenta \"npm:dev:server\" \"npm:dev:web\"",
+    "dev:server": "node --watch server/index.js",
+    "dev:web": "npm run dev --workspace web",
+    "build": "npm run build --workspace web",
+    "start": "node server/index.js",
+    "start:web": "npm run start --workspace web",
+    "typecheck": "npm run typecheck --workspace web",
+    "cli": "node scripts/cli.js",
+    "test": "node --test tests/*.test.js"
   },
-  "keywords": [],
-  "author": "",
-  "license": "ISC",
-  "type": "commonjs",
+  "workspaces": [
+    "web"
+  ],
   "dependencies": {
     "dotenv": "^17.2.0",
+    "express": "^5.3.0",
     "google-auth-library": "^10.1.0",
     "googleapis": "^153.0.0",
     "puppeteer": "^24.14.0"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2"
   }
 }

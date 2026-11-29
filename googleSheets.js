@@ -1,23 +1,19 @@
-const { google } = require("googleapis");
-const fs = require("fs");
-
-const auth = new google.auth.GoogleAuth({
-  keyFile: "./influencers-scrapping-7736411836f7.json",
-  scopes: ["https://www.googleapis.com/auth/spreadsheets"],
-});
+// Backwards-compatible shim for the original single-row helper.
+// New code should use server/sheets.js so rows can be appended in batches.
+const { appendRows } = require("./server/sheets");
 
 async function writeToSheet(sheetId, range, values) {
-  const client = await auth.getClient();
-  const sheets = google.sheets({ version: "v4", auth: client });
-
-  await sheets.spreadsheets.values.append({
-    spreadsheetId: sheetId,
-    range: range,
-    valueInputOption: "RAW",
-    resource: {
-      values: [values],
-    },
-  });
+  await appendRows(
+    [
+      {
+        url: values[0],
+        username: values[1],
+        followers: values[2],
+        email: values[3],
+      },
+    ],
+    { spreadsheetId: sheetId, range },
+  );
 }
 
 module.exports = writeToSheet;
