@@ -29,7 +29,14 @@ npm run dev
 ```
 
 Open http://localhost:3100 (override with `WEB_PORT`). The UI proxies `/api/*` to
-the API on port 4000.
+the API port from `API_PORT` in the root `.env` — both sides read that one value, so
+they cannot drift apart. Set `API_TARGET` to override the proxy destination.
+
+With both servers running, verify the connection:
+
+```bash
+npm run smoke
+```
 
 Production:
 
@@ -56,7 +63,10 @@ npm run cli -- "India's best food bloggers site:instagram.com" 5
 | `IG_USER_DATA_DIR` | Chrome profile directory so login survives restarts |
 | `PUPPETEER_EXECUTABLE_PATH` | Optional custom Chrome path |
 | `HEADLESS` | `false` to see the browser, default `true` |
-| `PORT` | API port, default `4000` |
+| `API_PORT` | API port, default `4000`; the dashboard proxies to this port too |
+| `PORT` | Legacy alias for `API_PORT` (the API only) |
+| `API_TARGET` | Optional override for the dashboard's `/api` proxy target |
+| `WEB_PORT` | Dashboard port, default `3100` |
 | `DEFAULT_PAGES` / `MAX_PAGES` | Google result page count defaults and cap |
 | `SEARCH_CONCURRENCY` | Parallel Google pages, default `2` |
 | `PROFILE_TIMEOUT_MS` | Navigation/selector timeout, default `12000` |

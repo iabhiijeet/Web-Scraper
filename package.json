@@ -12,6 +12,7 @@
     "start:web": "npm run start --workspace web",
     "typecheck": "npm run typecheck --workspace web",
     "cli": "node scripts/cli.js",
+    "smoke": "node scripts/smoke.js",
     "test": "node --test tests/*.test.js"
   },
   "workspaces": [

@@ -44,7 +44,7 @@ const config = {
   password: process.env.IG_PASSWORD || "",
   headless: boolEnv("HEADLESS", true),
   workerEnabled: boolEnv("WORKER_ENABLED", true),
-  port: intEnv("PORT", 4000, 1, 65535),
+  port: intEnv("API_PORT", intEnv("PORT", 4000, 1, 65535), 1, 65535),
   defaultPages: intEnv("DEFAULT_PAGES", 5, 1, 10),
   maxPages: intEnv("MAX_PAGES", 10, 1, 20),
   searchConcurrency: intEnv("SEARCH_CONCURRENCY", 2, 1, 5),
