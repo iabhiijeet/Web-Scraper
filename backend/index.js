@@ -3,7 +3,7 @@ const config = require("./config");
 const db = require("./db");
 const bus = require("./bus");
 const worker = require("./worker");
-const { parseSheetRef, resolveSheetRange } = require("./sheets");
+const { parseSheetRef, resolveSheetRange, sheetTitleFromRange } = require("./sheets");
 
 const app = express();
 app.disable("x-powered-by");
@@ -89,6 +89,47 @@ app.get("/api/config", (_req, res) => {
       stats: db.getStats(),
     },
   });
+});
+
+/**
+ * Lets each user confirm their own Sheet link before queueing a scrape:
+ * parses the link, then verifies the service account can open the sheet
+ * and resolves which tab results would be appended to. No job is created.
+ */
+app.post("/api/sheets/verify", jobRateLimit, async (req, res, next) => {
+  try {
+    const rawSheet = typeof req.body?.sheetUrl === "string" ? req.body.sheetUrl.trim() : "";
+    const sheet = rawSheet ? parseSheetRef(rawSheet) : null;
+    if (!sheet) {
+      throw new HttpError(
+        400,
+        "Paste a valid Google Sheets link or spreadsheet ID (docs.google.com/spreadsheets/d/...)",
+      );
+    }
+    if (!config.credentialsConfigured) {
+      throw new HttpError(
+        400,
+        "Google Sheets is not configured on the server. Add a service-account JSON file and set GOOGLE_SERVICE_ACCOUNT_FILE.",
+      );
+    }
+
+    let sheetRange;
+    try {
+      sheetRange = await resolveSheetRange(sheet.spreadsheetId, sheet.gid);
+    } catch (error) {
+      throw new HttpError(400, error.message);
+    }
+
+    res.json({
+      spreadsheetId: sheet.spreadsheetId,
+      gid: sheet.gid,
+      range: sheetRange,
+      tab: sheetTitleFromRange(sheetRange),
+      serviceAccountEmail: config.serviceAccountEmail,
+    });
+  } catch (error) {
+    next(error);
+  }
 });
 
 app.post("/api/jobs", jobRateLimit, async (req, res, next) => {

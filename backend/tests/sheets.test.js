@@ -1,6 +1,6 @@
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
-const { parseSheetRef } = require("../sheets");
+const { parseSheetRef, sheetTitleFromRange } = require("../sheets");
 
 const ID = "1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789";
 
@@ -23,6 +23,14 @@ test("parses a raw spreadsheet ID", () => {
     spreadsheetId: ID,
     gid: null,
   });
+});
+
+test("extracts the tab title from a resolved range", () => {
+  assert.equal(sheetTitleFromRange("'Sheet1'!A1"), "Sheet1");
+  assert.equal(sheetTitleFromRange("'Bob''s Leads'!A1"), "Bob's Leads");
+  assert.equal(sheetTitleFromRange("Sheet1!A1"), "Sheet1");
+  assert.equal(sheetTitleFromRange(""), null);
+  assert.equal(sheetTitleFromRange(null), null);
 });
 
 test("rejects invalid or non-sheet links", () => {

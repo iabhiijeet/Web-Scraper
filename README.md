@@ -26,8 +26,17 @@ Requires Node.js 22.5+ (uses built-in `node:sqlite`). Tested on Node 26.
 cp .env.example .env
 # Fill in the service-account file path and Instagram credentials
 npm install
+# Make sure Puppeteer's Chrome is downloaded (see Troubleshooting if your
+# installer blocks postinstall scripts):
+npx puppeteer browsers install chrome
 npm run dev
 ```
+
+Jobs can only be queued once Google Sheets is configured on the server
+(`GOOGLE_SERVICE_ACCOUNT_FILE` pointing at a JSON key in the project root) —
+until then the dashboard's **Start scrape** button stays disabled and
+`POST /api/jobs` returns `400`. Scraping itself needs Chrome (above) and
+network access to Google/Instagram; see **Troubleshooting** below.
 
 ### Using your own Google Sheet
 
@@ -101,11 +110,62 @@ the backend only.
 | --- | --- | --- |
 | `GET` | `/api/health` | Liveness and config summary |
 | `GET` | `/api/config` | Safe config and storage stats |
+| `POST` | `/api/sheets/verify` | Verify a user's own Sheet link: `{ sheetUrl }` → access + target tab |
 | `POST` | `/api/jobs` | Queue `{ keyword, pages, sheetUrl }` |
 | `GET` | `/api/jobs?limit=50` | List jobs, newest first |
 | `GET` | `/api/jobs/:id` | Job, results and activity log |
 | `GET` | `/api/jobs/:id/stream` | SSE `snapshot` events with live progress |
 | `DELETE` | `/api/jobs/:id` | Request cancellation |
+
+## Troubleshooting: why scraping might fail
+
+Scraping runs through several gates in order. When a job won't start — or
+starts and finds nothing — check these, in order:
+
+1. **“Sheets not configured” / Start scrape is disabled.**
+   The API refuses to queue jobs until the service-account JSON exists.
+   Put the JSON key in the project root, set `GOOGLE_SERVICE_ACCOUNT_FILE`
+   in `.env` to that filename (the default `influencers-scrapping-*.json`
+   is picked up even without the variable), restart the API, share your
+   sheet with the service-account email shown in the dashboard as
+   **Editor**, and use **Check access** (`POST /api/sheets/verify`) to
+   confirm. `GET /api/config` shows `sheetsConfigured` /
+   `credentialsConfigured` either way.
+
+2. **“Could not find Chrome” / browser launch failed.**
+   Puppeteer's bundled Chrome is downloaded by a postinstall script; if
+   your installer blocks install scripts (e.g. an `allowScripts` policy),
+   the binary is missing and every job fails at launch. Fix with
+   `npx puppeteer browsers install chrome`, or point
+   `PUPPETEER_EXECUTABLE_PATH` at any installed Chrome/Chromium. Verify
+   with `node -e "require('./backend/browser').getBrowser().then(async b=>{console.log(await b.version()); await b.close();})"`.
+
+3. **“Google blocked automated search (bot check / unusual traffic)”.**
+   Google serves a `/sorry/` interstitial to automated-looking traffic.
+   The scraper already sends a desktop user-agent (the default
+   `HeadlessChrome` UA triggers this instantly) and fails the job with
+   this message instead of silently finding 0 profiles. If you hit it:
+   wait and retry, keep `SEARCH_CONCURRENCY` and page counts modest, run
+   once with `HEADLESS=false` and solve the check in the visible browser
+   (reuse a persistent profile via `IG_USER_DATA_DIR`), or switch
+   network/IP.
+
+4. **Job completes but finds 0 profiles.**
+   Google result links are opaque `google.com/goto?url=…` redirects whose
+   targets only resolve inside the browser session — the scraper follows
+   each one in a fresh page and keeps only profile URLs, searching with
+   the web-results filter (`udm=14`) so Reels/popular pages don't crowd
+   out profiles. Keywords matter: a simple niche plus
+   `site:instagram.com` works far better than a long sentence. Check the
+   job's Activity log — it now reports result-link counts per page and
+   retries an empty first load once.
+
+5. **Profiles scrape but followers/email are “Not found”.**
+   Without `IG_USERNAME`/`IG_PASSWORD` only public data is visible, and
+   Instagram login-walls a lot of it. Set the credentials (plus
+   `IG_USER_DATA_DIR=./.chrome-profile` so the session survives restarts)
+   for logged-in scraping. `GET /api/config` shows
+   `instagramConfigured`.
 
 ## What changed from the original script
 
@@ -120,6 +180,11 @@ the backend only.
   URL; `profiles` caches recent scrapes for `CACHE_TTL_HOURS`.
 - **Faster discovery.** Google pages fetched with bounded concurrency and short
   jittered delays instead of 8 sequential pages with a fixed 4-second sleep.
+- **Google-proof discovery.** Desktop user-agent (the default
+  `HeadlessChrome` UA is bot-walled), web-results filter so Reels don't
+  crowd out profiles, in-browser resolution of opaque
+  `google.com/goto?url=…` result links, explicit detection of the
+  `/sorry/` bot-check page, and a retry when a results page loads empty.
 - **Faster login.** Form typing delay dropped from 1000ms to 15ms per character,
   and login is skipped when a session is already present.
 - **More robust parsing.** URL normalization/deduplication, multiple selector

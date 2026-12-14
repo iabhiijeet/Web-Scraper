@@ -52,6 +52,15 @@ function escapeSheetTitle(title) {
   return String(title || "Sheet1").replace(/'/g, "''");
 }
 
+/** Inverse of escapeSheetTitle for ranges like `'Bob''s tab'!A1`. */
+function sheetTitleFromRange(range) {
+  if (typeof range !== "string" || !range) return null;
+  const match = range.match(/^'((?:[^']|'')+)'!/);
+  if (match) return match[1].replace(/''/g, "'");
+  const plain = range.match(/^([^!]+)!/);
+  return plain ? plain[1] : null;
+}
+
 function describeSheetError(error, spreadsheetId) {
   const status = error?.code || error?.response?.status;
   const email = config.serviceAccountEmail || "the service account";
@@ -137,4 +146,5 @@ module.exports = {
   getClient,
   parseSheetRef,
   resolveSheetRange,
+  sheetTitleFromRange,
 };

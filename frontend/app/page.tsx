@@ -27,6 +27,7 @@ import {
   Mail,
   Radar,
   Search,
+  ShieldCheck,
   Sparkles,
   TriangleAlert,
   Users,
@@ -35,7 +36,12 @@ import {
 } from "lucide-react";
 
 import { api } from "@/lib/api";
-import type { AppConfig, Job, JobDetail } from "@/lib/types";
+import type {
+  AppConfig,
+  Job,
+  JobDetail,
+  SheetVerifyResult,
+} from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { ModeToggle } from "@/components/mode-toggle";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -88,6 +94,50 @@ function timeAgo(value: string) {
   const hours = Math.floor(minutes / 60);
   if (hours < 24) return `${hours}h ago`;
   return `${Math.floor(hours / 24)}d ago`;
+}
+
+const SHEET_ID_RE = /^[A-Za-z0-9_-]{20,}$/;
+
+/**
+ * Mirrors the backend parseSheetRef so the form can validate (and detect)
+ * a user's own Sheet link before a job is queued.
+ */
+function parseSheetLink(
+  value: string,
+): { spreadsheetId: string; gid: number | null } | null {
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  if (SHEET_ID_RE.test(trimmed)) {
+    return { spreadsheetId: trimmed, gid: null };
+  }
+  let url: URL;
+  try {
+    url = new URL(/^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`);
+  } catch {
+    return null;
+  }
+  if (!/(^|\.)docs\.google\.com$/i.test(url.hostname)) return null;
+  const match = url.pathname.match(/\/spreadsheets\/d\/([A-Za-z0-9_-]+)/);
+  if (!match || !SHEET_ID_RE.test(match[1])) return null;
+  const hashGid = url.hash.match(/gid=(\d+)/);
+  const gidRaw = url.searchParams.get("gid") || (hashGid ? hashGid[1] : null);
+  return {
+    spreadsheetId: match[1],
+    gid: gidRaw && /^\d+$/.test(gidRaw) ? Number(gidRaw) : null,
+  };
+}
+
+/** Tab title from a stored append range like `'Bob''s Leads'!A1`. */
+function tabFromRange(range: string | null) {
+  if (!range) return null;
+  const quoted = range.match(/^'((?:[^']|'')+)'!/);
+  if (quoted) return quoted[1].replace(/''/g, "'");
+  const plain = range.match(/^([^!]+)!/);
+  return plain ? plain[1] : null;
+}
+
+function shortSheetId(id: string) {
+  return id.length > 14 ? `${id.slice(0, 8)}…${id.slice(-4)}` : id;
 }
 
 const STATUS_VARIANT: Record<
@@ -199,6 +249,10 @@ export default function Home() {
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [verifying, setVerifying] = useState(false);
+  const [verifyResult, setVerifyResult] = useState<SheetVerifyResult | null>(null);
+  const [verifyError, setVerifyError] = useState<string | null>(null);
+  const sheetHydratedRef = useRef(false);
 
   const reduceMotion = useReducedMotion();
 
@@ -229,7 +283,19 @@ export default function Home() {
   useEffect(() => {
     const saved = window.localStorage.getItem("influence-radar:sheet-url");
     if (saved) setSheetUrl(saved);
+    sheetHydratedRef.current = true;
   }, []);
+
+  // Remember each user's own Sheet link in this browser so they don't have
+  // to paste it again for every job. Cleared when the field is emptied.
+  useEffect(() => {
+    if (!sheetHydratedRef.current) return;
+    if (parseSheetLink(sheetUrl)) {
+      window.localStorage.setItem("influence-radar:sheet-url", sheetUrl.trim());
+    } else if (!sheetUrl.trim()) {
+      window.localStorage.removeItem("influence-radar:sheet-url");
+    }
+  }, [sheetUrl]);
 
   const refreshJobs = useCallback(async () => {
     try {
@@ -311,10 +377,42 @@ export default function Home() {
     };
   }, [detail]);
 
+  const sheetInfo = useMemo(() => parseSheetLink(sheetUrl), [sheetUrl]);
+  const sheetInvalid = sheetUrl.trim().length > 0 && !sheetInfo;
+
+  function clearSheet() {
+    setSheetUrl("");
+    setVerifyResult(null);
+    setVerifyError(null);
+    window.localStorage.removeItem("influence-radar:sheet-url");
+  }
+
+  async function verifySheetAccess() {
+    if (!sheetInfo || verifying) return;
+    setVerifying(true);
+    setVerifyError(null);
+    setVerifyResult(null);
+    try {
+      setVerifyResult(await api.verifySheet(sheetUrl.trim()));
+    } catch (err) {
+      setVerifyError(
+        err instanceof Error ? err.message : "Could not verify that sheet",
+      );
+    } finally {
+      setVerifying(false);
+    }
+  }
+
   async function startJob() {
     const target = sheetUrl.trim();
     if (!target) {
       setError("Paste your Google Sheet link first.");
+      return;
+    }
+    if (!parseSheetLink(target)) {
+      setError(
+        "Paste a valid Google Sheets link (docs.google.com/spreadsheets/d/...) or spreadsheet ID.",
+      );
       return;
     }
 
@@ -410,7 +508,7 @@ export default function Home() {
     {
       icon: FileSpreadsheet,
       title: "Sync to your Sheet",
-      text: "Rows stream into the tab from your link in batches — no duplicates, and progress updates live as jobs run.",
+      text: "Paste your own Sheet link on each job (shared with the service account as Editor) and every scraped row streams into your tab in batches — deduped per sheet.",
     },
   ];
 
@@ -594,7 +692,7 @@ export default function Home() {
                         GOOGLE_SERVICE_ACCOUNT_FILE
                       </code>{" "}
                       in <code className="rounded bg-foreground/10 px-1 py-0.5 font-mono text-xs">.env</code>,
-                      then restart the API. You can still queue jobs — rows sync once
+                      then restart the API. Queueing stays disabled until
                       Sheets is connected.
                     </AlertDescription>
                   </Alert>
@@ -689,14 +787,147 @@ export default function Home() {
                       </div>
 
                       <div className="flex flex-col gap-2">
-                        <Label htmlFor="sheetUrl">Your Google Sheet link</Label>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <Label htmlFor="sheetUrl">Your Google Sheet link</Label>
+                          <div className="flex items-center gap-1.5">
+                            {sheetInfo && (
+                              <Badge variant="success" className="gap-1">
+                                <CircleCheck className="size-3.5" /> Sheet detected
+                              </Badge>
+                            )}
+                            {sheetUrl.trim() && (
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="sm"
+                                onClick={clearSheet}
+                                className="h-6 gap-1 px-2 text-[11px] text-muted-foreground"
+                              >
+                                <X className="size-3.5" /> Use a different sheet
+                              </Button>
+                            )}
+                          </div>
+                        </div>
                         <Input
                           id="sheetUrl"
                           type="url"
                           value={sheetUrl}
-                          onChange={(event) => setSheetUrl(event.target.value)}
+                          aria-invalid={sheetInvalid || undefined}
+                          aria-describedby="sheet-url-status"
+                          onChange={(event) => {
+                            setSheetUrl(event.target.value);
+                            setVerifyResult(null);
+                            setVerifyError(null);
+                          }}
                           placeholder="https://docs.google.com/spreadsheets/d/..."
                         />
+                        <div id="sheet-url-status" aria-live="polite">
+                          <AnimatePresence mode="wait" initial={false}>
+                            {verifying ? (
+                              <motion.p
+                                key="verifying"
+                                initial={{ opacity: 0, y: 4 }}
+                                animate={{ opacity: 1, y: 0 }}
+                                exit={{ opacity: 0, y: -4 }}
+                                transition={{ duration: 0.2 }}
+                                className="flex items-center gap-1.5 text-xs text-muted-foreground"
+                              >
+                                <LoaderCircle className="size-3.5 animate-spin" />
+                                Checking the service account can write to this sheet…
+                              </motion.p>
+                            ) : verifyError ? (
+                              <motion.p
+                                key="verify-error"
+                                initial={{ opacity: 0, y: 4 }}
+                                animate={{ opacity: 1, y: 0 }}
+                                exit={{ opacity: 0, y: -4 }}
+                                transition={{ duration: 0.2 }}
+                                className="text-xs text-destructive"
+                              >
+                                {verifyError}
+                              </motion.p>
+                            ) : verifyResult ? (
+                              <motion.p
+                                key="verify-ok"
+                                initial={{ opacity: 0, y: 4 }}
+                                animate={{ opacity: 1, y: 0 }}
+                                exit={{ opacity: 0, y: -4 }}
+                                transition={{ duration: 0.2 }}
+                                className="flex items-center gap-1.5 text-xs font-medium text-emerald-600 dark:text-emerald-400"
+                              >
+                                <CircleCheck className="size-3.5 shrink-0" />
+                                Access confirmed — scraped rows will append to tab
+                                &ldquo;{verifyResult.tab ?? "first tab"}&rdquo; of your sheet.
+                              </motion.p>
+                            ) : sheetInvalid ? (
+                              <motion.p
+                                key="invalid"
+                                initial={{ opacity: 0, y: 4 }}
+                                animate={{ opacity: 1, y: 0 }}
+                                exit={{ opacity: 0, y: -4 }}
+                                transition={{ duration: 0.2 }}
+                                className="text-xs text-destructive"
+                              >
+                                Paste a docs.google.com/spreadsheets/d/… link, or the
+                                raw spreadsheet ID.
+                              </motion.p>
+                            ) : sheetInfo ? (
+                              <motion.p
+                                key="detected"
+                                initial={{ opacity: 0, y: 4 }}
+                                animate={{ opacity: 1, y: 0 }}
+                                exit={{ opacity: 0, y: -4 }}
+                                transition={{ duration: 0.2 }}
+                                className="text-xs text-muted-foreground"
+                              >
+                                Detected sheet{" "}
+                                <code className="font-mono text-foreground">
+                                  {shortSheetId(sheetInfo.spreadsheetId)}
+                                </code>
+                                . Share it as Editor below, then check access before
+                                scraping.
+                              </motion.p>
+                            ) : (
+                              <motion.p
+                                key="empty"
+                                initial={{ opacity: 0, y: 4 }}
+                                animate={{ opacity: 1, y: 0 }}
+                                exit={{ opacity: 0, y: -4 }}
+                                transition={{ duration: 0.2 }}
+                                className="text-xs text-muted-foreground"
+                              >
+                                Paste your own Sheet link — every scraped row from
+                                this job is appended there. It is saved in this
+                                browser for your next job; rows go to the tab in
+                                your link, or the first tab.
+                              </motion.p>
+                            )}
+                          </AnimatePresence>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={verifySheetAccess}
+                            disabled={
+                              !sheetInfo || verifying || !config?.sheetsConfigured
+                            }
+                            className="gap-1.5"
+                          >
+                            {verifying ? (
+                              <LoaderCircle className="animate-spin" />
+                            ) : verifyResult ? (
+                              <CircleCheck className="text-emerald-500" />
+                            ) : (
+                              <ShieldCheck />
+                            )}
+                            {verifyResult ? "Re-check access" : "Check access"}
+                          </Button>
+                          <span className="text-[11px] text-muted-foreground">
+                            Confirms we can write to your sheet before you scrape.
+                          </span>
+                        </div>
                         {config?.serviceAccountEmail ? (
                           <div className="flex items-start justify-between gap-2 rounded-lg border border-primary/20 bg-primary/5 px-3 py-2.5 text-xs text-muted-foreground">
                             <span>
@@ -722,9 +953,6 @@ export default function Home() {
                             Add a service-account JSON on the server to enable sheet syncing.
                           </p>
                         )}
-                        <p className="text-xs text-muted-foreground">
-                          Rows are appended to the tab in your link, or to the first tab.
-                        </p>
                       </div>
 
                       <div className="flex flex-col gap-2.5">
@@ -763,7 +991,7 @@ export default function Home() {
                           disabled={
                             starting ||
                             keyword.trim().length < 2 ||
-                            !sheetUrl.trim() ||
+                            !sheetInfo ||
                             !config?.sheetsConfigured
                           }
                         >
@@ -811,6 +1039,7 @@ export default function Home() {
                           <AnimatePresence initial={false}>
                             {jobs.map((item) => {
                               const active = item.id === selectedId;
+                              const itemTab = tabFromRange(item.sheet_range);
                               return (
                                 <motion.li
                                   key={item.id}
@@ -850,6 +1079,15 @@ export default function Home() {
                                       </span>
                                       <span>{item.results_count} results</span>
                                     </span>
+                                    {item.sheet_id && (
+                                      <span className="mt-1 flex items-center gap-1 pl-2 text-[11px] text-muted-foreground">
+                                        <FileSpreadsheet className="size-3 shrink-0 text-brand-teal" />
+                                        <span className="truncate font-mono">
+                                          {shortSheetId(item.sheet_id)}
+                                        </span>
+                                        {itemTab && <span className="shrink-0">· tab {itemTab}</span>}
+                                      </span>
+                                    )}
                                     {ACTIVE_STATUSES.has(item.status) && (
                                       <Progress
                                         value={Math.min(100, item.progress)}
@@ -938,14 +1176,23 @@ export default function Home() {
                             finished {formatTime(job.finished_at)}
                           </p>
                           {job.sheet_id && (
-                            <a
-                              href={`https://docs.google.com/spreadsheets/d/${job.sheet_id}`}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="mt-1.5 inline-flex items-center gap-1.5 text-sm font-medium text-primary hover:underline"
-                            >
-                              Open Google Sheet <ExternalLink className="size-3.5" />
-                            </a>
+                            <p className="mt-1.5 text-sm text-muted-foreground">
+                              Target sheet:{" "}
+                              <a
+                                href={`https://docs.google.com/spreadsheets/d/${job.sheet_id}`}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="inline-flex items-center gap-1.5 font-medium text-primary hover:underline"
+                              >
+                                Open Google Sheet <ExternalLink className="size-3.5" />
+                              </a>
+                              {tabFromRange(job.sheet_range) && (
+                                <span>
+                                  {" "}
+                                  · appends to tab &ldquo;{tabFromRange(job.sheet_range)}&rdquo;
+                                </span>
+                              )}
+                            </p>
                           )}
                           {job.error && (
                             <p className="mt-2 text-sm text-destructive">{job.error}</p>

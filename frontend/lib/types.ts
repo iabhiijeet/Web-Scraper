@@ -53,6 +53,14 @@ export interface JobDetail {
   events: JobEvent[];
 }
 
+export interface SheetVerifyResult {
+  spreadsheetId: string;
+  gid: number | null;
+  range: string;
+  tab: string | null;
+  serviceAccountEmail: string | null;
+}
+
 export interface AppConfig {
   sheetsConfigured: boolean;
   sheetIdConfigured: boolean;

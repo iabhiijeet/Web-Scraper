@@ -1,4 +1,4 @@
-import type { AppConfig, Job, JobDetail } from "./types";
+import type { AppConfig, Job, JobDetail, SheetVerifyResult } from "./types";
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, {
@@ -19,6 +19,11 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 export const api = {
   getConfig: () => request<{ config: AppConfig }>("/api/config"),
+  verifySheet: (sheetUrl: string) =>
+    request<SheetVerifyResult>("/api/sheets/verify", {
+      method: "POST",
+      body: JSON.stringify({ sheetUrl }),
+    }),
   listJobs: () => request<{ jobs: Job[] }>("/api/jobs"),
   getJob: (id: string) => request<JobDetail>(`/api/jobs/${encodeURIComponent(id)}`),
   createJob: (keyword: string, pages: number, sheetUrl: string) =>
