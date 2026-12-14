@@ -15,6 +15,9 @@ export interface Job {
   results_count: number;
   error: string | null;
   cancel_requested: number;
+  sheet_id: string | null;
+  sheet_gid: number | null;
+  sheet_range: string | null;
   created_at: string;
   started_at: string | null;
   finished_at: string | null;
@@ -54,6 +57,7 @@ export interface AppConfig {
   sheetsConfigured: boolean;
   sheetIdConfigured: boolean;
   credentialsConfigured: boolean;
+  serviceAccountEmail: string | null;
   instagramConfigured: boolean;
   defaultPages: number;
   maxPages: number;

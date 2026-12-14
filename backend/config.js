@@ -1,7 +1,15 @@
 const path = require("node:path");
 const fs = require("node:fs");
 
-require("dotenv").config();
+// Load the root .env no matter which directory the backend is started from.
+// A backend/.env, when present, can override individual values.
+const projectRoot = path.resolve(__dirname, "..");
+require("dotenv").config({ path: path.join(projectRoot, ".env"), quiet: true });
+require("dotenv").config({
+  path: path.join(__dirname, ".env"),
+  override: true,
+  quiet: true,
+});
 
 function intEnv(name, fallback, min, max) {
   const raw = process.env[name];
@@ -17,13 +25,23 @@ function boolEnv(name, fallback) {
   return !["0", "false", "no", "off"].includes(raw.toLowerCase());
 }
 
-const projectRoot = path.resolve(__dirname, "..");
 const dataDir = path.resolve(projectRoot, process.env.DATA_DIR || "data");
 const serviceAccountFile = path.resolve(
   projectRoot,
   process.env.GOOGLE_SERVICE_ACCOUNT_FILE ||
     "./influencers-scrapping-7736411836f7.json",
 );
+const credentialsConfigured = fs.existsSync(serviceAccountFile);
+
+let serviceAccountEmail = null;
+if (credentialsConfigured) {
+  try {
+    const credentials = JSON.parse(fs.readFileSync(serviceAccountFile, "utf8"));
+    serviceAccountEmail = credentials.client_email || null;
+  } catch {
+    serviceAccountEmail = null;
+  }
+}
 const userDataDir = process.env.IG_USER_DATA_DIR
   ? path.resolve(projectRoot, process.env.IG_USER_DATA_DIR)
   : undefined;
@@ -36,6 +54,8 @@ const config = {
   dataDir,
   dbPath: path.join(dataDir, "scraper.db"),
   serviceAccountFile,
+  credentialsConfigured,
+  serviceAccountEmail,
   userDataDir,
   executablePath,
   sheetId: process.env.GOOGLE_SHEET_ID || "",
@@ -55,6 +75,8 @@ const config = {
   maxJobsPerMinute: intEnv("MAX_JOBS_PER_MINUTE", 10, 1, 120),
 };
 
-config.sheetsConfigured = Boolean(config.sheetId) && fs.existsSync(serviceAccountFile);
+// Sheets are usable when the service account exists. Each job supplies its
+// own spreadsheet ID; GOOGLE_SHEET_ID is only a fallback for CLI runs.
+config.sheetsConfigured = credentialsConfigured;
 
 module.exports = config;

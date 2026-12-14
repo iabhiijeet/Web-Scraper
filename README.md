@@ -7,14 +7,15 @@ emails, then appended to Google Sheets in batches.
 ## Architecture
 
 ```
-web/                 Next.js dashboard (SSE live progress, job history, results)
-server/index.js      Express REST API + Server-Sent Events
-server/worker.js     In-process queue consumer (single browser, cancellable jobs)
-server/jobs/runner.js  Job orchestration: discovery -> scrape -> batch sync
-server/scraper.js    Puppeteer discovery + profile extraction
-server/db.js         node:sqlite persistence (jobs, results, cache, events)
-server/sheets.js     Cached, batched Google Sheets client
-scripts/cli.js       Headless CLI for one-off runs
+frontend/            Next.js dashboard (SSE live progress, job history, results)
+backend/index.js     Express REST API + Server-Sent Events
+backend/worker.js    In-process queue consumer (single browser, cancellable jobs)
+backend/jobs/runner.js  Job orchestration: discovery -> scrape -> batch sync
+backend/scraper.js   Puppeteer discovery + profile extraction
+backend/db.js        node:sqlite persistence (jobs, results, cache, events)
+backend/sheets.js    Cached, batched Google Sheets client
+backend/cli.js       Headless CLI for one-off runs
+backend/tests/       Backend unit tests
 ```
 
 ## Quick start
@@ -23,10 +24,26 @@ Requires Node.js 22.5+ (uses built-in `node:sqlite`). Tested on Node 26.
 
 ```bash
 cp .env.example .env
-# Fill in GOOGLE_SHEET_ID, the service-account file path, and Instagram credentials
+# Fill in the service-account file path and Instagram credentials
 npm install
 npm run dev
 ```
+
+### Using your own Google Sheet
+
+Each job takes its own spreadsheet link, so different users can send results to
+different sheets:
+
+1. Put a Google service-account JSON key in the project root.
+2. Set `GOOGLE_SERVICE_ACCOUNT_FILE` in `.env` to that file.
+3. Start the app and open http://localhost:3100.
+4. The dashboard shows the service account's email. Share your Google Sheet with
+   that email as **Editor**.
+5. Paste the Sheet link into **Your Google Sheet link**, then start the job.
+
+The service account can only write to sheets that were explicitly shared with
+it. Results are appended to the tab named in the link, or to the first tab when
+the link has no tab selected.
 
 Open http://localhost:3100 (override with `WEB_PORT`). The UI proxies `/api/*` to
 the API port from `API_PORT` in the root `.env` — both sides read that one value, so
@@ -54,11 +71,15 @@ npm run cli -- "India's best food bloggers site:instagram.com" 5
 
 ## Environment variables
 
+Keep a single `.env` at the project root; both the frontend and backend read it.
+A `backend/.env` file is also supported and overrides matching root values for
+the backend only.
+
 | Variable | Purpose |
 | --- | --- |
-| `GOOGLE_SHEET_ID` | Spreadsheet ID from the Sheet URL |
-| `GOOGLE_SHEET_RANGE` | Append range, default `Sheet1!A1` |
-| `GOOGLE_SERVICE_ACCOUNT_FILE` | Path to the service-account JSON (share the Sheet with its email) |
+| `GOOGLE_SERVICE_ACCOUNT_FILE` | Path to the service-account JSON; used for every user's sheet |
+| `GOOGLE_SHEET_ID` | Optional fallback spreadsheet ID for CLI runs |
+| `GOOGLE_SHEET_RANGE` | Fallback append range for CLI runs, default `Sheet1!A1` |
 | `IG_USERNAME` / `IG_PASSWORD` | Instagram login; omit to scrape public profiles only |
 | `IG_USER_DATA_DIR` | Chrome profile directory so login survives restarts |
 | `PUPPETEER_EXECUTABLE_PATH` | Optional custom Chrome path |
@@ -80,7 +101,7 @@ npm run cli -- "India's best food bloggers site:instagram.com" 5
 | --- | --- | --- |
 | `GET` | `/api/health` | Liveness and config summary |
 | `GET` | `/api/config` | Safe config and storage stats |
-| `POST` | `/api/jobs` | Queue `{ keyword, pages }` |
+| `POST` | `/api/jobs` | Queue `{ keyword, pages, sheetUrl }` |
 | `GET` | `/api/jobs?limit=50` | List jobs, newest first |
 | `GET` | `/api/jobs/:id` | Job, results and activity log |
 | `GET` | `/api/jobs/:id/stream` | SSE `snapshot` events with live progress |

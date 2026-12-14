@@ -21,10 +21,10 @@ export const api = {
   getConfig: () => request<{ config: AppConfig }>("/api/config"),
   listJobs: () => request<{ jobs: Job[] }>("/api/jobs"),
   getJob: (id: string) => request<JobDetail>(`/api/jobs/${encodeURIComponent(id)}`),
-  createJob: (keyword: string, pages: number) =>
+  createJob: (keyword: string, pages: number, sheetUrl: string) =>
     request<{ job: Job }>("/api/jobs", {
       method: "POST",
-      body: JSON.stringify({ keyword, pages }),
+      body: JSON.stringify({ keyword, pages, sheetUrl }),
     }),
   cancelJob: (id: string) =>
     request<{ job: Job }>(`/api/jobs/${encodeURIComponent(id)}`, {

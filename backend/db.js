@@ -21,6 +21,9 @@ db.exec(`
     results_count INTEGER NOT NULL DEFAULT 0,
     error TEXT,
     cancel_requested INTEGER NOT NULL DEFAULT 0,
+    sheet_id TEXT,
+    sheet_gid INTEGER,
+    sheet_range TEXT,
     created_at TEXT NOT NULL,
     started_at TEXT,
     finished_at TEXT
@@ -56,8 +59,10 @@ db.exec(`
   );
 
   CREATE TABLE IF NOT EXISTS sheet_writes (
-    url TEXT PRIMARY KEY,
-    written_at TEXT NOT NULL
+    sheet_id TEXT NOT NULL DEFAULT '',
+    url TEXT NOT NULL,
+    written_at TEXT NOT NULL,
+    PRIMARY KEY (sheet_id, url)
   );
 
   CREATE TABLE IF NOT EXISTS job_events (
@@ -69,6 +74,42 @@ db.exec(`
   );
   CREATE INDEX IF NOT EXISTS idx_events_job ON job_events(job_id, id);
 `);
+
+function tableInfo(table) {
+  return db.prepare(`PRAGMA table_info(${table})`).all();
+}
+
+function ensureColumn(table, name, definition) {
+  if (tableInfo(table).some((column) => column.name === name)) return;
+  db.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${definition}`);
+}
+
+// Migrate databases created before jobs could target their own spreadsheet.
+ensureColumn("jobs", "sheet_id", "TEXT");
+ensureColumn("jobs", "sheet_gid", "INTEGER");
+ensureColumn("jobs", "sheet_range", "TEXT");
+
+// sheet_writes used to be keyed by URL only, which would block the same
+// profile from being written to a second user's sheet. Rebuild it with a
+// (sheet_id, url) primary key, preserving old rows for the configured sheet.
+const writeColumns = tableInfo("sheet_writes");
+const hasSheetId = writeColumns.some((column) => column.name === "sheet_id");
+const urlColumn = writeColumns.find((column) => column.name === "url");
+if (!hasSheetId || !urlColumn || urlColumn.pk !== 2) {
+  db.exec(`
+    ALTER TABLE sheet_writes RENAME TO sheet_writes_legacy;
+    CREATE TABLE sheet_writes (
+      sheet_id TEXT NOT NULL DEFAULT '',
+      url TEXT NOT NULL,
+      written_at TEXT NOT NULL,
+      PRIMARY KEY (sheet_id, url)
+    );
+    INSERT INTO sheet_writes (sheet_id, url, written_at)
+      SELECT '${config.sheetId.replace(/'/g, "''")}', url, written_at
+      FROM sheet_writes_legacy;
+    DROP TABLE sheet_writes_legacy;
+  `);
+}
 
 const now = () => new Date().toISOString();
 
@@ -84,19 +125,25 @@ function transaction(fn) {
   }
 }
 
-function createJob({ keyword, pages }) {
+function createJob({ keyword, pages, sheetId = null, sheetGid = null, sheetRange = null }) {
   const job = {
     id: randomUUID(),
     keyword,
     pages,
     status: "queued",
+    sheet_id: sheetId,
+    sheet_gid: sheetGid,
+    sheet_range: sheetRange,
     created_at: now(),
   };
   db.prepare(
-    `INSERT INTO jobs (id, keyword, pages, status, created_at)
-     VALUES (@id, @keyword, @pages, @status, @created_at)`,
+    `INSERT INTO jobs
+      (id, keyword, pages, status, sheet_id, sheet_gid, sheet_range, created_at)
+     VALUES
+      (@id, @keyword, @pages, @status, @sheet_id, @sheet_gid, @sheet_range, @created_at)`,
   ).run(job);
   addEvent(job.id, "info", `Job queued: "${keyword}" (${pages} Google pages)`);
+  if (sheetId) addEvent(job.id, "info", `Results will be written to spreadsheet ${sheetId}`);
   return getJob(job.id);
 }
 
@@ -236,18 +283,22 @@ function upsertProfile(result) {
   });
 }
 
-function hasSheetWrite(url) {
-  return Boolean(db.prepare("SELECT 1 FROM sheet_writes WHERE url = ?").get(url));
+function hasSheetWrite(sheetId, url) {
+  return Boolean(
+    db
+      .prepare("SELECT 1 FROM sheet_writes WHERE sheet_id = ? AND url = ?")
+      .get(sheetId || "", url),
+  );
 }
 
-function markSheetWrites(urls, jobId) {
+function markSheetWrites(sheetId, urls, jobId) {
   if (!urls.length) return;
   transaction(() => {
     const insert = db.prepare(
-      "INSERT OR IGNORE INTO sheet_writes (url, written_at) VALUES (?, ?)",
+      "INSERT OR IGNORE INTO sheet_writes (sheet_id, url, written_at) VALUES (?, ?, ?)",
     );
     const stamp = now();
-    for (const url of urls) insert.run(url, stamp);
+    for (const url of urls) insert.run(sheetId || "", url, stamp);
 
     if (jobId) {
       const update = db.prepare(

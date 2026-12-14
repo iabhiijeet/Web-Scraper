@@ -5,18 +5,18 @@
   "description": "Instagram influencer discovery with a queued scraper API and Next.js dashboard",
   "scripts": {
     "dev": "concurrently -k -n api,web -c cyan,magenta \"npm:dev:server\" \"npm:dev:web\"",
-    "dev:server": "node --watch server/index.js",
-    "dev:web": "npm run dev --workspace web",
-    "build": "npm run build --workspace web",
-    "start": "node server/index.js",
-    "start:web": "npm run start --workspace web",
-    "typecheck": "npm run typecheck --workspace web",
-    "cli": "node scripts/cli.js",
-    "smoke": "node scripts/smoke.js",
-    "test": "node --test tests/*.test.js"
+    "dev:server": "node --watch backend/index.js",
+    "dev:web": "npm run dev --workspace frontend",
+    "build": "npm run build --workspace frontend",
+    "start": "node backend/index.js",
+    "start:web": "npm run start --workspace frontend",
+    "typecheck": "npm run typecheck --workspace frontend",
+    "cli": "node backend/cli.js",
+    "smoke": "node backend/smoke.js",
+    "test": "node --test backend/tests/*.test.js"
   },
   "workspaces": [
-    "web"
+    "frontend"
   ],
   "dependencies": {
     "dotenv": "^17.2.0",

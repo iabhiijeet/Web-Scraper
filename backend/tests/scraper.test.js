@@ -1,6 +1,6 @@
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
-const { normalizeProfileUrl } = require("../server/scraper");
+const { normalizeProfileUrl } = require("../scraper");
 
 test("normalizes Instagram profile URLs", () => {
   assert.equal(

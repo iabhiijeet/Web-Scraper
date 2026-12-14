@@ -1,7 +1,7 @@
-const config = require("../server/config");
-const db = require("../server/db");
-const { runJob } = require("../server/jobs/runner");
-const { closeBrowser } = require("../server/browser");
+const config = require("./config");
+const db = require("./db");
+const { runJob } = require("./jobs/runner");
+const { closeBrowser } = require("./browser");
 
 async function main() {
   const keyword =

@@ -1,9 +1,9 @@
-const fs = require("node:fs");
 const express = require("express");
 const config = require("./config");
 const db = require("./db");
 const bus = require("./bus");
 const worker = require("./worker");
+const { parseSheetRef, resolveSheetRange } = require("./sheets");
 
 const app = express();
 app.disable("x-powered-by");
@@ -35,7 +35,25 @@ function validateJobInput(body) {
   if (!Number.isInteger(pages) || pages < 1 || pages > config.maxPages) {
     throw new HttpError(400, `pages must be between 1 and ${config.maxPages}`);
   }
-  return { keyword, pages };
+
+  const rawSheet = typeof body?.sheetUrl === "string" ? body.sheetUrl.trim() : "";
+  let sheet = null;
+  if (rawSheet) {
+    sheet = parseSheetRef(rawSheet);
+    if (!sheet) {
+      throw new HttpError(
+        400,
+        "Paste a valid Google Sheets link or spreadsheet ID (docs.google.com/spreadsheets/d/...)",
+      );
+    }
+  } else if (config.sheetId) {
+    // Backwards-compatible fallback: CLI / older clients can rely on .env.
+    sheet = { spreadsheetId: config.sheetId, gid: null };
+  } else {
+    throw new HttpError(400, "Paste the Google Sheet link where results should be written");
+  }
+
+  return { keyword, pages, sheet };
 }
 
 class HttpError extends Error {
@@ -61,7 +79,8 @@ app.get("/api/config", (_req, res) => {
     config: {
       sheetsConfigured: config.sheetsConfigured,
       sheetIdConfigured: Boolean(config.sheetId),
-      credentialsConfigured: fs.existsSync(config.serviceAccountFile),
+      credentialsConfigured: config.credentialsConfigured,
+      serviceAccountEmail: config.serviceAccountEmail,
       instagramConfigured: Boolean(config.username && config.password),
       defaultPages: config.defaultPages,
       maxPages: config.maxPages,
@@ -72,11 +91,38 @@ app.get("/api/config", (_req, res) => {
   });
 });
 
-app.post("/api/jobs", jobRateLimit, (req, res) => {
-  const { keyword, pages } = validateJobInput(req.body);
-  const job = db.createJob({ keyword, pages });
-  bus.publish(job.id);
-  res.status(201).json({ job });
+app.post("/api/jobs", jobRateLimit, async (req, res, next) => {
+  try {
+    const { keyword, pages, sheet } = validateJobInput(req.body);
+
+    if (!config.credentialsConfigured) {
+      throw new HttpError(
+        400,
+        "Google Sheets is not configured on the server. Add a service-account JSON file and set GOOGLE_SERVICE_ACCOUNT_FILE.",
+      );
+    }
+
+    // Verifies access and resolves the tab behind the pasted link before
+    // queueing, so permission problems fail immediately instead of mid-job.
+    let sheetRange;
+    try {
+      sheetRange = await resolveSheetRange(sheet.spreadsheetId, sheet.gid);
+    } catch (error) {
+      throw new HttpError(400, error.message);
+    }
+
+    const job = db.createJob({
+      keyword,
+      pages,
+      sheetId: sheet.spreadsheetId,
+      sheetGid: sheet.gid,
+      sheetRange,
+    });
+    bus.publish(job.id);
+    res.status(201).json({ job });
+  } catch (error) {
+    next(error);
+  }
 });
 
 app.get("/api/jobs", (req, res) => {

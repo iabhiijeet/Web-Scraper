@@ -1,6 +1,6 @@
 const config = require("../config");
 const db = require("../db");
-const { appendRows } = require("../sheets");
+const { appendRows, resolveSheetRange } = require("../sheets");
 const {
   searchProfiles,
   openSessionPage,
@@ -59,9 +59,24 @@ async function runJob(job, { log, progress, isCancelled }) {
       : "IG_USERNAME/IG_PASSWORD not set; scraping public profiles only",
   );
 
-  const sheetEnabled = config.sheetsConfigured;
+  const sheetId = job.sheet_id || config.sheetId;
+  let sheetRange = job.sheet_range || null;
+  let sheetEnabled = Boolean(sheetId && config.credentialsConfigured);
+
   if (!sheetEnabled) {
-    log("warn", "Google Sheets is not configured; results stay in local history");
+    log("warn", "No Google Sheet target; results stay in local history");
+  } else if (!sheetRange) {
+    // CLI runs may not have resolved the tab when the job was created.
+    try {
+      sheetRange = await resolveSheetRange(sheetId, job.sheet_gid);
+    } catch (error) {
+      sheetEnabled = false;
+      log("error", error.message);
+    }
+  }
+
+  if (sheetEnabled) {
+    log("info", `Writing results to spreadsheet ${sheetId}`);
   }
 
   let pendingRows = [];
@@ -74,8 +89,12 @@ async function runJob(job, { log, progress, isCancelled }) {
 
     for (let attempt = 1; attempt <= 3; attempt += 1) {
       try {
-        await appendRows(batch);
+        await appendRows(batch, {
+          spreadsheetId: sheetId,
+          range: sheetRange,
+        });
         db.markSheetWrites(
+          sheetId,
           batch.map((row) => row.url),
           job.id,
         );
@@ -135,7 +154,7 @@ async function runJob(job, { log, progress, isCancelled }) {
       if (
         sheetEnabled &&
         result.status === "ok" &&
-        !db.hasSheetWrite(url)
+        !db.hasSheetWrite(sheetId, url)
       ) {
         pendingRows.push(result);
         if (pendingRows.length >= config.sheetBatchSize) await flushRows();

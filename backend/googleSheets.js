@@ -1,6 +1,6 @@
 // Backwards-compatible shim for the original single-row helper.
-// New code should use server/sheets.js so rows can be appended in batches.
-const { appendRows } = require("./server/sheets");
+// New code should use backend/sheets.js so rows can be appended in batches.
+const { appendRows } = require("./sheets");
 
 async function writeToSheet(sheetId, range, values) {
   await appendRows(
